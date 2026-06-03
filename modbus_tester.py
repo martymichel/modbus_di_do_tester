@@ -271,6 +271,7 @@ class WorkflowEngine:
         # Config defaults
         self.trigger_di = config.get("trigger_di", 0)
         self.trigger_edge = config.get("trigger_edge", "rising")
+        self.debounce_s = config.get("debounce_s", 0.05)
         self.light_do = config.get("light_do", 0)
         self.result_do = config.get("result_do", 1)
         self.result_mode = config.get("result_mode", "ok_pulse")
@@ -319,6 +320,16 @@ class WorkflowEngine:
         elapsed = time.monotonic() - self._last_cycle_end
         if elapsed < self.cooldown_s:
             return
+
+        # --- Entprellzeit: Signal muss stabil anliegen ---
+        if self.debounce_s > 0:
+            expected = new_state
+            time.sleep(self.debounce_s)
+            di_states = self.controller.read_all_di()
+            if di_states[address] != expected:
+                self.logger.log_event("WF", address, "Entprellt (Fehlausloesung)",
+                                      expected, di_states[address])
+                return
 
         self._cycle_thread = threading.Thread(target=self._run_cycle, daemon=True)
         self._cycle_thread.start()
@@ -406,6 +417,7 @@ class WorkflowEngine:
             "enabled": self.enabled,
             "trigger_di": self.trigger_di,
             "trigger_edge": self.trigger_edge,
+            "debounce_s": self.debounce_s,
             "light_do": self.light_do,
             "result_do": self.result_do,
             "result_mode": self.result_mode,
@@ -813,7 +825,7 @@ class TesterApp:
         print(f"  Workflow:  {wf.name}")
         print(f"  State:     {wf.state} ({'aktiv' if wf.enabled else 'inaktiv'})")
         print(f"  Trigger:   DI{wf.trigger_di} ({self.di_labels[wf.trigger_di]}) "
-              f"edge={wf.trigger_edge}")
+              f"edge={wf.trigger_edge}  entprellzeit={wf.debounce_s}s")
         print(f"  Licht:     DO{wf.light_do} ({self.do_labels[wf.light_do]})")
         print(f"  Ergebnis:  DO{wf.result_do} ({self.do_labels[wf.result_do]}) "
               f"mode={wf.result_mode}")
@@ -845,8 +857,8 @@ class TesterApp:
         val = args[1]
         wf = self.workflow
 
-        float_keys = {"capture_delay_s", "capture_duration_s", "inference_duration_s",
-                       "result_pulse_s", "cooldown_s"}
+        float_keys = {"debounce_s", "capture_delay_s", "capture_duration_s",
+                       "inference_duration_s", "result_pulse_s", "cooldown_s"}
         int_keys = {"trigger_di", "light_do", "result_do"}
         str_keys = {"trigger_edge", "result_mode"}
 
@@ -956,8 +968,8 @@ class TesterApp:
     wf reset               Statistiken zuruecksetzen
 
     Workflow-Ablauf:
-      Sensor -> Licht EIN -> Capture Delay -> Capture ->
-      Licht AUS + Inferenz -> Ergebnis (OK/NOK Puls) -> IDLE
+      Sensor -> Entprellzeit -> Licht EIN -> Capture Delay ->
+      Capture -> Licht AUS + Inferenz -> Ergebnis (OK/NOK Puls) -> IDLE
 
   Sonstiges:
     log [n]                Letzte n Log-Eintraege (Default: 20)
