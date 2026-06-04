@@ -51,6 +51,7 @@ class ModbusController:
         self.connected = False
         self._lock = threading.Lock()
         self._pulse_timers: list = []
+        self._resetting = False
         self.di_states = [False] * NUM_CHANNELS
         self.do_states = [False] * NUM_CHANNELS
 
@@ -110,25 +111,37 @@ class ModbusController:
                 pass
 
     def read_all_di(self) -> list:
+        """Liest 8 DI-Bits aus Input Register 0 (FC4).
+
+        WAGO 750-362 + 750-430: DI-Bits liegen als Bitmask in
+        Input Register 0 (FC4), nicht als Discrete Inputs (FC2).
+        """
         if not self.connected or not self.client:
             return list(self.di_states)
+        slave_failure = False
         try:
             with self._lock:
-                result = self.client.read_discrete_inputs(0, count=NUM_CHANNELS)
+                result = self.client.read_input_registers(0, count=1)
                 if result is None or result.isError():
+                    slave_failure = self._is_slave_failure(result)
                     return list(self.di_states)
-                self.di_states = [bool(result.bits[i]) for i in range(NUM_CHANNELS)]
+                word = result.registers[0]
+                self.di_states = [bool((word >> i) & 1) for i in range(NUM_CHANNELS)]
                 return list(self.di_states)
         except Exception as e:
             if "Connection" in str(e) or "timed out" in str(e).lower():
                 self._handle_connection_lost(str(e))
             return list(self.di_states)
+        finally:
+            if slave_failure:
+                self._handle_slave_failure()
 
     def write_coil(self, address: int, state: bool) -> bool:
         if not self.connected or not self.client:
             return False
         if not 0 <= address < NUM_CHANNELS:
             return False
+        slave_failure = False
         try:
             with self._lock:
                 result = self.client.write_coil(address, state)
@@ -136,13 +149,18 @@ class ModbusController:
                 if success:
                     self.do_states[address] = state
                 else:
-                    logger.warning("Coil %d = %s: Schreibfehler", address, state)
+                    slave_failure = self._is_slave_failure(result)
+                    if not slave_failure:
+                        logger.warning("Coil %d = %s: Schreibfehler", address, state)
                 return success
         except Exception as e:
             logger.error("Coil %d Fehler: %s", address, e)
             if "Connection" in str(e) or "timed out" in str(e).lower():
                 self._handle_connection_lost(str(e))
             return False
+        finally:
+            if slave_failure:
+                self._handle_slave_failure()
 
     def toggle_coil(self, address: int) -> bool:
         new_state = not self.do_states[address]
@@ -178,6 +196,40 @@ class ModbusController:
     def _handle_connection_lost(self, reason: str) -> None:
         logger.error("Verbindung verloren: %s", reason)
         self.connected = False
+
+    def _is_slave_failure(self, result) -> bool:
+        """Prueft ob der Controller im Watchdog-Fehlerzustand steckt."""
+        return (hasattr(result, "exception_code")
+                and result.exception_code == 4)
+
+    def _handle_slave_failure(self) -> None:
+        """Automatischer Recovery bei WAGO SlaveFailure (Watchdog-Sperre)."""
+        if self._resetting:
+            return
+        self._resetting = True
+        try:
+            logger.warning("SlaveFailure erkannt — Watchdog-Sperre? "
+                           "Starte Controller-Reset...")
+            self.connected = False
+            if self.client:
+                try:
+                    self.client.close()
+                except Exception:
+                    pass
+                self.client = None
+
+            if self.restart_controller():
+                logger.info("Controller-Reset gesendet, warte auf Reboot...")
+                import time
+                time.sleep(5)
+                if self.connect():
+                    logger.info("Reconnect nach Reset erfolgreich")
+                else:
+                    logger.error("Reconnect nach Reset fehlgeschlagen")
+            else:
+                logger.error("Controller-Reset fehlgeschlagen")
+        finally:
+            self._resetting = False
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

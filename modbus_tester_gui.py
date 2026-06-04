@@ -12,6 +12,8 @@ Tkinter GUI with:
 Reuses ModbusController from modbus_tester.py.
 """
 
+import json
+import os
 import random
 import threading
 import time
@@ -57,6 +59,33 @@ SPEKTAKEL_MODI = [
 
 LED_RADIUS = 14
 POLL_MS = 100
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# ToolTip
+# ═══════════════════════════════════════════════════════════════════════════════
+
+class ToolTip:
+    def __init__(self, widget, text):
+        self.widget = widget
+        self.text = text
+        self.tip_window = None
+        widget.bind("<Enter>", self._show)
+        widget.bind("<Leave>", self._hide)
+
+    def _show(self, event):
+        x = event.x_root + 10
+        y = event.y_root + 10
+        self.tip_window = tw = tk.Toplevel(self.widget)
+        tw.wm_overrideredirect(True)
+        tw.wm_geometry(f"+{x}+{y}")
+        tk.Label(tw, text=self.text, bg="#ffffe0", fg="#000",
+                 font=("Consolas", 8), padx=4, pady=2).pack()
+
+    def _hide(self, _event):
+        if self.tip_window:
+            self.tip_window.destroy()
+            self.tip_window = None
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -198,7 +227,13 @@ class TesterGUI:
         self.wf_stats = {"total": 0, "ok": 0, "nok": 0, "total_time": 0.0}
         self._last_cycle_end = 0.0
 
+        self.config_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "tester_config.json")
+        self.do_channel_labels = [f"DO{i}" for i in range(NUM_CHANNELS)]
+        self.di_channel_labels = [f"DI{i}" for i in range(NUM_CHANNELS)]
+
         self._build_ui()
+        self._load_config()
 
     # ── UI Construction ───────────────────────────────────────────────────
 
@@ -206,8 +241,8 @@ class TesterGUI:
         self.root = tk.Tk()
         self.root.title("Modbus DI/DO Tester — WAGO 750-362")
         self.root.configure(bg=BG)
-        self.root.geometry("1050x720")
-        self.root.minsize(900, 600)
+        self.root.geometry("1100x760")
+        self.root.minsize(950, 650)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
         style = ttk.Style()
@@ -365,36 +400,130 @@ class TesterGUI:
         wf_set_lf.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 4))
 
         self.wf_vars = {}
-        wf_params = [
-            ("trigger_di", "Trigger DI", "0"),
-            ("trigger_edge", "Flanke", "rising"),
-            ("debounce_s", "Entprellzeit s", "0.05"),
-            ("capture_delay_s", "Capture Delay s", "0.2"),
-            ("capture_duration_s", "Capture Dauer s", "0.5"),
-            ("inference_duration_s", "Inferenz Dauer s", "1.0"),
-            ("result_pulse_s", "Ergebnis Puls s", "1.0"),
-            ("cooldown_s", "Cooldown s", "0.5"),
-            ("light_do", "Licht DO", "0"),
-            ("result_do", "Ergebnis DO", "1"),
-            ("result_mode", "Ergebnis-Modus", "ok_pulse"),
-            ("simulate_result", "Sim. Ergebnis", "random"),
-        ]
-        for row, (key, label, default) in enumerate(wf_params):
-            col_offset = 0 if row < 6 else 2
-            r = row if row < 6 else row - 6
-            tk.Label(wf_set_lf, text=label + ":", bg=BG_FRAME, fg=FG_DIM,
+        cur_row = 0
+
+        # ── Section headers ──
+        tk.Label(wf_set_lf, text="TRIGGER", bg=BG_FRAME, fg=ORANGE_ON,
+                 font=("Consolas", 8, "bold")).grid(
+            row=cur_row, column=0, columnspan=2, sticky=tk.W, pady=(0, 2))
+        tk.Label(wf_set_lf, text="TIMINGS", bg=BG_FRAME, fg=CYAN_ON,
+                 font=("Consolas", 8, "bold")).grid(
+            row=cur_row, column=2, columnspan=2, sticky=tk.W, pady=(0, 2))
+        cur_row += 1
+
+        # Helper to add a label + widget row
+        def _add_label(r, c, text):
+            tk.Label(wf_set_lf, text=text, bg=BG_FRAME, fg=FG_DIM,
                      font=("Consolas", 8), anchor=tk.E).grid(
-                row=r, column=col_offset, sticky=tk.E, padx=(0, 4), pady=1)
+                row=r, column=c, sticky=tk.E, padx=(0, 4), pady=1)
+
+        def _add_entry(r, c, key, default, width=8):
             var = tk.StringVar(value=default)
             self.wf_vars[key] = var
-            tk.Entry(wf_set_lf, textvariable=var, width=10,
+            tk.Entry(wf_set_lf, textvariable=var, width=width,
                      bg=BG, fg=FG, insertbackground=FG,
                      font=("Consolas", 9)).grid(
-                row=r, column=col_offset+1, sticky=tk.W, padx=(0, 12), pady=1)
+                row=r, column=c, sticky=tk.W, padx=(0, 12), pady=1)
 
-        ttk.Button(wf_set_lf, text="Anwenden",
-                   command=self._on_apply_wf_settings).grid(
-            row=6, column=2, columnspan=2, pady=(4, 0), sticky=tk.E)
+        def _add_spinbox(r, c, key, default):
+            var = tk.StringVar(value=default)
+            self.wf_vars[key] = var
+            tk.Spinbox(wf_set_lf, from_=0, to=7, textvariable=var, width=4,
+                       bg=BG, fg=FG, insertbackground=FG, buttonbackground=BG_FRAME,
+                       font=("Consolas", 9)).grid(
+                row=r, column=c, sticky=tk.W, padx=(0, 12), pady=1)
+
+        def _add_option(r, c, key, default, options):
+            var = tk.StringVar(value=default)
+            self.wf_vars[key] = var
+            tk.OptionMenu(wf_set_lf, var, *options).grid(
+                row=r, column=c, sticky=tk.W, padx=(0, 12), pady=1)
+
+        # Row 1: Trigger DI | Entprellung
+        _add_label(cur_row, 0, "Trigger DI:")
+        _add_spinbox(cur_row, 1, "trigger_di", "0")
+        _add_label(cur_row, 2, "Entprellung s:")
+        _add_entry(cur_row, 3, "debounce_s", "0.05")
+        cur_row += 1
+
+        # Row 2: Flanke | Capture Delay
+        _add_label(cur_row, 0, "Flanke:")
+        _add_option(cur_row, 1, "trigger_edge", "rising",
+                    ["rising", "falling", "both"])
+        _add_label(cur_row, 2, "Cap. Delay s:")
+        _add_entry(cur_row, 3, "capture_delay_s", "0.2")
+        cur_row += 1
+
+        # Row 3: Licht DO | Capture Dauer
+        _add_label(cur_row, 0, "Licht DO:")
+        _add_spinbox(cur_row, 1, "light_do", "0")
+        _add_label(cur_row, 2, "Cap. Dauer s:")
+        _add_entry(cur_row, 3, "capture_duration_s", "0.5")
+        cur_row += 1
+
+        # ── SIMULATION header ──
+        tk.Label(wf_set_lf, text="SIMULATION", bg=BG_FRAME, fg=BLUE_ON,
+                 font=("Consolas", 8, "bold")).grid(
+            row=cur_row, column=0, columnspan=2, sticky=tk.W, pady=(4, 2))
+        cur_row += 1
+
+        # Row 4: Sim. Ergebnis | Inferenz Dauer
+        _add_label(cur_row, 0, "Sim. Ergebnis:")
+        _add_option(cur_row, 1, "simulate_result", "random",
+                    ["random", "ok", "nok", "alternating"])
+        _add_label(cur_row, 2, "Inferenz s:")
+        _add_entry(cur_row, 3, "inference_duration_s", "1.0")
+        cur_row += 1
+
+        # Row 5: (empty left) | Ergebnis Puls
+        _add_label(cur_row, 2, "Ergebnis Puls s:")
+        _add_entry(cur_row, 3, "result_pulse_s", "1.0")
+        cur_row += 1
+
+        # Row 6: (empty left) | Cooldown
+        _add_label(cur_row, 2, "Cooldown s:")
+        _add_entry(cur_row, 3, "cooldown_s", "0.5")
+        cur_row += 1
+
+        # Speichern button
+        ttk.Button(wf_set_lf, text="Speichern",
+                   command=self._save_config).grid(
+            row=cur_row, column=2, columnspan=2, pady=(4, 0), sticky=tk.E)
+
+        # ── Ergebnis DO-Zuordnung (OK/NOK checkboxes) ────────────────────
+        result_do_lf = tk.LabelFrame(left, text=" Ergebnis — DO-Zuordnung ",
+                                      bg=BG_FRAME, fg=FG, padx=8, pady=6)
+        result_do_lf.pack(fill=tk.X, pady=4)
+
+        tk.Label(result_do_lf, text="OK:", bg=BG_FRAME, fg=GREEN_ON,
+                 font=("Consolas", 9, "bold")).grid(
+            row=0, column=0, sticky=tk.E, padx=(0, 8))
+        self.ok_do_vars = []
+        self._ok_do_cbs = []
+        for i in range(NUM_CHANNELS):
+            var = tk.BooleanVar(value=False)
+            self.ok_do_vars.append(var)
+            cb = tk.Checkbutton(result_do_lf, text=f"DO{i}", variable=var,
+                                bg=BG_FRAME, fg=FG, selectcolor=BG,
+                                activebackground=BG_FRAME, activeforeground=FG,
+                                font=("Consolas", 8))
+            cb.grid(row=0, column=i+1, padx=2)
+            self._ok_do_cbs.append(cb)
+
+        tk.Label(result_do_lf, text="NOK:", bg=BG_FRAME, fg=RED_ON,
+                 font=("Consolas", 9, "bold")).grid(
+            row=1, column=0, sticky=tk.E, padx=(0, 8))
+        self.nok_do_vars = []
+        self._nok_do_cbs = []
+        for i in range(NUM_CHANNELS):
+            var = tk.BooleanVar(value=False)
+            self.nok_do_vars.append(var)
+            cb = tk.Checkbutton(result_do_lf, text=f"DO{i}", variable=var,
+                                bg=BG_FRAME, fg=FG, selectcolor=BG,
+                                activebackground=BG_FRAME, activeforeground=FG,
+                                font=("Consolas", 8))
+            cb.grid(row=1, column=i+1, padx=2)
+            self._nok_do_cbs.append(cb)
 
         # Lichtspektakel settings
         sp_lf = tk.LabelFrame(settings_frame, text=" Lichtspektakel ",
@@ -435,6 +564,13 @@ class TesterGUI:
         self.log_text.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
         self.log_text.pack(fill=tk.BOTH, expand=True)
+
+        # Log color tags
+        self.log_text.tag_configure("ok", foreground=GREEN_ON)
+        self.log_text.tag_configure("nok", foreground=RED_ON)
+        self.log_text.tag_configure("error", foreground="#ff6060")
+        self.log_text.tag_configure("state", foreground=CYAN_ON)
+        self.log_text.tag_configure("info", foreground=FG_DIM)
 
         ttk.Button(log_lf, text="Log leeren",
                    command=self._on_clear_log).pack(pady=(4, 0))
@@ -492,6 +628,10 @@ class TesterGUI:
     def _monitor_loop(self):
         while self.monitoring:
             if not self.controller.connected:
+                if self.controller._resetting:
+                    # Controller-Reset laeuft — warten statt abbrechen
+                    time.sleep(1)
+                    continue
                 self.root.after(0, lambda: self._after_connect(False))
                 break
 
@@ -545,9 +685,8 @@ class TesterGUI:
 
     def _on_wf_start(self):
         if not self.controller.connected:
-            self._log("Nicht verbunden!")
+            self._log("Nicht verbunden!", "error")
             return
-        self._on_apply_wf_settings()
         self.wf_enabled = True
         self.wf_stop.clear()
         self.btn_wf_start.config(state=tk.DISABLED)
@@ -567,16 +706,15 @@ class TesterGUI:
 
     def _on_wf_trigger(self):
         if not self.controller.connected:
-            self._log("Nicht verbunden!")
+            self._log("Nicht verbunden!", "error")
             return
         if self.wf_state != "IDLE":
             self._log("Workflow laeuft bereits")
             return
-        self._on_apply_wf_settings()
         self.wf_stop.clear()
         self.wf_thread = threading.Thread(target=self._wf_run_cycle, daemon=True)
         self.wf_thread.start()
-        self._log("Manueller Trigger")
+        self._log("Manueller Trigger", "state")
 
     def _on_wf_reset_stats(self):
         self.wf_stats = {"total": 0, "ok": 0, "nok": 0, "total_time": 0.0}
@@ -628,12 +766,10 @@ class TesterGUI:
             # Parse all params once
             debounce = float(self.wf_vars["debounce_s"].get())
             light_do = int(self.wf_vars["light_do"].get())
-            result_do = int(self.wf_vars["result_do"].get())
             capture_delay = float(self.wf_vars["capture_delay_s"].get())
             capture_dur = float(self.wf_vars["capture_duration_s"].get())
             inference_dur = float(self.wf_vars["inference_duration_s"].get())
             result_pulse = float(self.wf_vars["result_pulse_s"].get())
-            result_mode = self.wf_vars["result_mode"].get()
             sim_result = self.wf_vars["simulate_result"].get()
         except ValueError:
             self.root.after(0, self._log, "Fehler: Ungueltige Parameter!")
@@ -682,21 +818,21 @@ class TesterGUI:
                 is_ok = random.random() > 0.3
 
             result_str = "OK" if is_ok else "NOK"
-            color = GREEN_ON if is_ok else RED_ON
-            self.root.after(0, self._log, f"Ergebnis: {result_str}")
+            result_tag = "ok" if is_ok else "nok"
 
-            do_pulse = False
-            if result_mode == "ok_pulse" and is_ok:
-                do_pulse = True
-            elif result_mode == "nok_pulse" and not is_ok:
-                do_pulse = True
-            elif result_mode == "always":
-                do_pulse = True
+            # Collect active DO addresses from checkboxes
+            do_vars = self.ok_do_vars if is_ok else self.nok_do_vars
+            dos_to_pulse = [i for i, var in enumerate(do_vars) if var.get()]
 
-            if do_pulse:
-                self.controller.write_coil(result_do, True)
+            self.root.after(0, self._log,
+                            f"Ergebnis: {result_str} -> DOs {dos_to_pulse}", result_tag)
+
+            if dos_to_pulse:
+                for addr in dos_to_pulse:
+                    self.controller.write_coil(addr, True)
                 self._wf_wait(result_pulse)
-                self.controller.write_coil(result_do, False)
+                for addr in dos_to_pulse:
+                    self.controller.write_coil(addr, False)
             else:
                 self._wf_wait(result_pulse)
 
@@ -726,8 +862,112 @@ class TesterGUI:
             txt += f"  Avg: {avg:.2f}s  OK: {pct:.0f}%"
         self.wf_stats_label.config(text=txt)
 
-    def _on_apply_wf_settings(self):
-        pass  # Values are read live from self.wf_vars
+    # ── Config Persistence ────────────────────────────────────────────────
+
+    def _load_config(self):
+        if not os.path.isfile(self.config_path):
+            return
+        try:
+            with open(self.config_path, "r", encoding="utf-8") as f:
+                cfg = json.load(f)
+        except (json.JSONDecodeError, OSError):
+            return
+
+        # Connection (IP/Port) wird bewusst NICHT aus Config geladen —
+        # der User gibt sie immer ueber das GUI-Eingabefeld ein.
+
+        # Channel labels
+        for ch in cfg.get("di_channels", []):
+            addr = ch.get("address", -1)
+            if 0 <= addr < NUM_CHANNELS:
+                self.di_channel_labels[addr] = ch.get("label", f"DI{addr}")
+                self.di_labels[addr].config(text=self.di_channel_labels[addr])
+        for ch in cfg.get("do_channels", []):
+            addr = ch.get("address", -1)
+            if 0 <= addr < NUM_CHANNELS:
+                self.do_channel_labels[addr] = ch.get("label", f"DO{addr}")
+                self.do_labels[addr].config(text=self.do_channel_labels[addr])
+
+        # Tooltips for DO checkboxes
+        for i in range(NUM_CHANNELS):
+            tip = self.do_channel_labels[i]
+            ToolTip(self._ok_do_cbs[i], tip)
+            ToolTip(self._nok_do_cbs[i], tip)
+
+        # Workflow params
+        wf = cfg.get("workflow", {})
+        for key in ("trigger_di", "trigger_edge", "debounce_s", "capture_delay_s",
+                     "capture_duration_s", "inference_duration_s", "result_pulse_s",
+                     "cooldown_s", "light_do", "simulate_result"):
+            if key in wf and key in self.wf_vars:
+                self.wf_vars[key].set(str(wf[key]))
+
+        # OK/NOK DO migration
+        if "ok_dos" in wf:
+            ok_dos = wf["ok_dos"]
+            nok_dos = wf.get("nok_dos", [])
+        elif "result_do" in wf:
+            result_do = wf["result_do"]
+            result_mode = wf.get("result_mode", "ok_pulse")
+            if result_mode == "ok_pulse":
+                ok_dos, nok_dos = [result_do], []
+            elif result_mode == "nok_pulse":
+                ok_dos, nok_dos = [], [result_do]
+            else:
+                ok_dos, nok_dos = [result_do], [result_do]
+        else:
+            ok_dos, nok_dos = [], []
+
+        for i in range(NUM_CHANNELS):
+            self.ok_do_vars[i].set(i in ok_dos)
+            self.nok_do_vars[i].set(i in nok_dos)
+
+    def _save_config(self):
+        try:
+            cfg = {
+                "connection": {
+                    "ip": self.ip_var.get().strip(),
+                    "port": int(self.port_var.get().strip()),
+                    "timeout": 3, "retries": 3,
+                },
+                "polling": {
+                    "interval_ms": int(self.poll_var.get().strip()),
+                    "log_file": "modbus_tester.log",
+                },
+                "di_channels": [
+                    {"address": i, "label": self.di_channel_labels[i]}
+                    for i in range(NUM_CHANNELS)
+                ],
+                "do_channels": [
+                    {"address": i, "label": self.do_channel_labels[i]}
+                    for i in range(NUM_CHANNELS)
+                ],
+                "workflow": {
+                    "name": "Inspektions-Zyklus",
+                    "enabled": self.wf_enabled,
+                    "trigger_di": int(self.wf_vars["trigger_di"].get()),
+                    "trigger_edge": self.wf_vars["trigger_edge"].get(),
+                    "debounce_s": float(self.wf_vars["debounce_s"].get()),
+                    "light_do": int(self.wf_vars["light_do"].get()),
+                    "ok_dos": [i for i in range(NUM_CHANNELS)
+                               if self.ok_do_vars[i].get()],
+                    "nok_dos": [i for i in range(NUM_CHANNELS)
+                                if self.nok_do_vars[i].get()],
+                    "capture_delay_s": float(self.wf_vars["capture_delay_s"].get()),
+                    "capture_duration_s": float(
+                        self.wf_vars["capture_duration_s"].get()),
+                    "inference_duration_s": float(
+                        self.wf_vars["inference_duration_s"].get()),
+                    "result_pulse_s": float(self.wf_vars["result_pulse_s"].get()),
+                    "simulate_result": self.wf_vars["simulate_result"].get(),
+                    "cooldown_s": float(self.wf_vars["cooldown_s"].get()),
+                },
+            }
+            with open(self.config_path, "w", encoding="utf-8") as f:
+                json.dump(cfg, f, indent=2, ensure_ascii=False)
+            self._log("Config gespeichert", "info")
+        except Exception as e:
+            self._log(f"Config Fehler: {e}", "error")
 
     # ── Lichtspektakel ────────────────────────────────────────────────────
 
@@ -752,11 +992,14 @@ class TesterGUI:
 
     # ── Log ───────────────────────────────────────────────────────────────
 
-    def _log(self, msg):
+    def _log(self, msg, tag=None):
         ts = datetime.now().strftime("%H:%M:%S.%f")[:-3]
         line = f"[{ts}] {msg}\n"
         self.log_text.config(state=tk.NORMAL)
-        self.log_text.insert(tk.END, line)
+        if tag:
+            self.log_text.insert(tk.END, line, tag)
+        else:
+            self.log_text.insert(tk.END, line)
         self.log_text.see(tk.END)
         self.log_text.config(state=tk.DISABLED)
 

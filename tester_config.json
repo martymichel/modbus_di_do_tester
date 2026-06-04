@@ -1,6 +1,6 @@
 {
   "connection": {
-    "ip": "192.168.1.32",
+    "ip": "192.168.1.157",
     "port": 502,
     "timeout": 3,
     "retries": 3
@@ -10,33 +10,84 @@
     "log_file": "modbus_tester.log"
   },
   "di_channels": [
-    {"address": 0, "label": "LK89PA7 Sensor"},
-    {"address": 1, "label": "DI1"},
-    {"address": 2, "label": "DI2"},
-    {"address": 3, "label": "DI3"},
-    {"address": 4, "label": "DI4"},
-    {"address": 5, "label": "DI5"},
-    {"address": 6, "label": "DI6"},
-    {"address": 7, "label": "DI7"}
+    {
+      "address": 0,
+      "label": "LK89PA7 Sensor"
+    },
+    {
+      "address": 1,
+      "label": "DI1"
+    },
+    {
+      "address": 2,
+      "label": "DI2"
+    },
+    {
+      "address": 3,
+      "label": "DI3"
+    },
+    {
+      "address": 4,
+      "label": "DI4"
+    },
+    {
+      "address": 5,
+      "label": "DI5"
+    },
+    {
+      "address": 6,
+      "label": "DI6"
+    },
+    {
+      "address": 7,
+      "label": "DI7"
+    }
   ],
   "do_channels": [
-    {"address": 0, "label": "Wenglor LED-Bar"},
-    {"address": 1, "label": "DO1"},
-    {"address": 2, "label": "DO2"},
-    {"address": 3, "label": "DO3"},
-    {"address": 4, "label": "DO4"},
-    {"address": 5, "label": "DO5"},
-    {"address": 6, "label": "DO6"},
-    {"address": 7, "label": "DO7"}
+    {
+      "address": 0,
+      "label": "Wenglor LED-Bar"
+    },
+    {
+      "address": 1,
+      "label": "DO1"
+    },
+    {
+      "address": 2,
+      "label": "DO2"
+    },
+    {
+      "address": 3,
+      "label": "DO3"
+    },
+    {
+      "address": 4,
+      "label": "DO4"
+    },
+    {
+      "address": 5,
+      "label": "DO5"
+    },
+    {
+      "address": 6,
+      "label": "DO6"
+    },
+    {
+      "address": 7,
+      "label": "DO7"
+    }
   ],
   "workflow": {
     "name": "Inspektions-Zyklus",
-    "enabled": false,
+    "enabled": true,
     "trigger_di": 0,
     "trigger_edge": "rising",
+    "debounce_s": 0.05,
     "light_do": 0,
-    "result_do": 1,
-    "result_mode": "ok_pulse",
+    "ok_dos": [
+      1
+    ],
+    "nok_dos": [],
     "capture_delay_s": 0.2,
     "capture_duration_s": 0.5,
     "inference_duration_s": 1.0,
